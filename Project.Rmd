@@ -1,0 +1,200 @@
+---
+title: "NURS-3040 Project"
+author: "Ave Rieger, Christopher Lin, Michelle Do, Sophia Kojo, Vivien Tan"
+date: "`r Sys.Date()`"
+output:
+  word_document: default
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r libraries}
+library(haven)
+library(tidyverse)
+library(epitools)
+```
+
+We will import the data obtained from the 2023 YRBS from the CDC website.
+We will then isolate the variables of interest, and remove N/A responses.
+We chose to look at two ACEs- parent with substance use and incarcerated parent- and compare how they affect suicidality, defined as attempting suicide or making a suicide plan.
+
+```{r data}
+data <- read_sav("yrbs2023/yrbs2023.sav")
+
+# select variables of interest
+project_data <- select(
+  data,
+  
+  # variables
+  QN100, # 1 = Yes, 2 = No, substance abuse ACE
+  QN102, # 1 = Yes, 2 = No, incarcerated parent ACE
+  QN28,  # 1 = Yes, 2 = No, suicide plan
+  QN29,  # 1 = Yes, 2 = No, suicide attempt
+  
+  # survey design variables
+  weight, stratum, psu
+)
+
+# remove N/A responses
+clean_data <- na.omit(project_data)
+
+# define suicidality
+# change 1 to Yes and 2 to No
+n_suicide <- factor(ifelse(clean_data$QN28 == 1 | clean_data$QN29 == 1, "Yes", "No"))
+
+# change 1 to Yes and 2 to No for ACEs
+ace_substance <- factor(ifelse(clean_data$QN100 == 1, "Yes", "No"))
+ace_incarcerated <- factor(ifelse(clean_data$QN102 == 1, "Yes", "No"))
+```
+
+In the previous code block, we converted the YRBS data formating (1=Yes, 2=No) into to either "Yes" or "No" factors.
+We also defined suicidality by combining suicide plan and suicide attempt variables, which are measured separately by YRBS, into a single combined variable.
+
+We will now perform our data analysis for the selected variables.
+We wanted to look at the independent effects of these two particular ACEs and also the combined effects, so we created a calculated ACE score.
+
+We then performed a logistic regression and calculated predicted probabilities of suicide based on different ACE scores.
+The mean probability of each type of ACE was calculated and converted into a percentage and plotted as a bar plot.
+
+We also calculated an adjusted odds ratio, performed a chi-square analysis, and calculated both combined and independent odds ratios and relative risks for the different types of ACEs exposure we measured.
+
+Some preliminary statistical analysis will be performed.
+
+```{r preliminiary statistical tests}
+# ACEs score
+ace_score <- (ace_substance == "Yes") + (ace_incarcerated == "Yes")
+
+# chi-square test
+chisq.test(ace_substance, n_suicide)
+chisq.test(ace_incarcerated, n_suicide)
+
+# ACEs score chi-square
+chisq.test(ace_score, n_suicide)
+
+# independent odds ratio and relative risk
+list(
+  "OR Substance Abuse ACE" = oddsratio(ace_substance, n_suicide)[c("measure", "p.value")],
+  "OR Incarcerated Parent ACE" = oddsratio(ace_incarcerated, n_suicide)[c("measure", "p.value")],
+  "RR Substance Abuse ACE" = riskratio(ace_substance, n_suicide)[c("measure", "p.value")],
+  "RR Incarcerated Parent ACE" = riskratio(ace_incarcerated, n_suicide)[c("measure", "p.value")]
+)
+
+# cumulative OR and RR
+oddsratio(ace_score, n_suicide)
+riskratio(ace_score, n_suicide)
+```
+
+```{r logistic regression}
+# logistic regression code without interaction term
+model <- glm(n_suicide ~ ace_substance + ace_incarcerated, data = clean_data, family = binomial)
+summary(model)
+
+# predicted probabilities
+clean_data$predicted_prob <- predict(model, type = "response")
+
+# plot the mean predictions
+mean_ace_none <- mean(clean_data$predicted_prob[ace_substance == "No"  & ace_incarcerated == "No"]) * 100
+mean_ace_incarcerated  <- mean(clean_data$predicted_prob[ace_substance == "No"  & ace_incarcerated == "Yes"]) * 100
+mean_ace_substance  <- mean(clean_data$predicted_prob[ace_substance == "Yes" & ace_incarcerated == "No"]) * 100
+mean_ace_both <- mean(clean_data$predicted_prob[ace_substance == "Yes" & ace_incarcerated == "Yes"]) * 100
+
+barplot(
+  c(mean_ace_none, mean_ace_incarcerated, mean_ace_substance, mean_ace_both),
+  names.arg = c("Neither", "Incarcerated Only", "Substance Only", "Both ACEs"),
+  main = "Predicted Probability of Suicidality by Exposure to \n Incarceration and Substance Use ACEs",
+  xlab = "ACEs Exposure",
+  ylab = "Predicted Probability (%)",
+  ylim = c(0, 50),
+  axes = TRUE,
+  cex.names = 0.8,
+)
+
+# adjusted odds ratio
+exp(coef(model))
+```
+
+We will also perform an analysis using an interaction term between the ACEs.
+
+```{r analysis_with_interaction}
+# logistic regression code with interaction term
+model_2 <- glm(n_suicide ~ ace_substance * ace_incarcerated, data = clean_data, family = binomial)
+summary(model_2)
+
+# predicted probabilities
+clean_data$predicted_prob_2 <- predict(model_2, type = "response")
+
+# plot the mean predictions
+mean2_ace_none <- mean(clean_data$predicted_prob_2[ace_substance == "No"  & ace_incarcerated == "No"]) * 100
+mean2_ace_incarcerated <- mean(clean_data$predicted_prob_2[ace_substance == "No"  & ace_incarcerated == "Yes"]) * 100
+mean2_ace_substance <- mean(clean_data$predicted_prob_2[ace_substance == "Yes" & ace_incarcerated == "No"]) * 100
+mean2_ace_both <- mean(clean_data$predicted_prob_2[ace_substance == "Yes" & ace_incarcerated == "Yes"]) * 100
+
+barplot(
+  c(mean2_ace_none, mean2_ace_incarcerated, mean2_ace_substance, mean2_ace_both),
+  names.arg = c("Neither", "Incarcerated Only", "Substance Only", "Both ACEs"),
+  main = "Predicted Probability of Suicidality by Exposure to \n Incarceration and Substance Use ACEs",
+  xlab = "ACEs Exposure",
+  ylab = "Predicted Probability (%)",
+  ylim = c(0, 50),
+  axes = TRUE,
+  cex.names = 0.8,
+)
+
+# adjusted odds ratio
+exp(coef(model_2))
+```
+
+Next, we will perform an analysis of the impact of the ACE type on suicide plan and suicide attempt separately.
+
+```{r more analysis}
+n_plan <- factor(ifelse(clean_data$QN28 == 1, "Yes", "No"))
+n_attempt <- factor(ifelse(clean_data$QN29 == 1, "Yes", "No"))
+
+# chi-square test for plan
+chisq.test(ace_substance, n_plan)
+chisq.test(ace_incarcerated, n_plan)
+
+# chi-square test for attempt
+chisq.test(ace_substance, n_attempt)
+chisq.test(ace_incarcerated, n_attempt)
+
+# ACEs score chi-square for plan and attempt
+chisq.test(ace_score, n_plan)
+chisq.test(ace_score, n_attempt)
+
+# independent odds ratio and relative risk
+list(
+  "OR Substance Abuse ACE - Plan" = oddsratio(ace_substance, n_plan)[c("measure", "p.value")],
+  "OR Incarcerated Parent ACE - Plan" = oddsratio(ace_incarcerated, n_plan)[c("measure", "p.value")],
+  "OR Substance Abuse ACE - Attempt" = oddsratio(ace_substance, n_attempt)[c("measure", "p.value")],
+  "OR Incarcerated Parent ACE - Attempt" = oddsratio(ace_incarcerated, n_attempt)[c("measure", "p.value")],
+  "RR Substance Abuse ACE - Plan" = riskratio(ace_substance, n_plan)[c("measure", "p.value")],
+  "RR Incarcerated Parent ACE - Plan" = riskratio(ace_incarcerated, n_plan)[c("measure", "p.value")],
+  "RR Substance Abuse ACE - Attempt" = riskratio(ace_substance, n_attempt)[c("measure", "p.value")],
+  "RR Incarcerated Parent ACE - Attempt" = riskratio(ace_incarcerated, n_attempt)[c("measure", "p.value")]
+  )
+
+# cumulative OR and RR for plan and attempt
+oddsratio(ace_score, n_plan)
+oddsratio(ace_score, n_attempt)
+riskratio(ace_score, n_plan)
+riskratio(ace_score, n_attempt)
+
+# logistic regression for suicide plan
+model_plan <- glm(n_plan ~ ace_substance * ace_incarcerated, data = clean_data, family = binomial)
+summary(model_plan)
+
+# adjusted OR for plan
+exp(coef(model_plan))
+
+# logistic regression for suicide attempt
+model_attempt <- glm(n_attempt ~ ace_substance * ace_incarcerated, data = clean_data, family = binomial)
+summary(model_attempt)
+
+# adjusted OR for attempt
+exp(coef(model_attempt))
+```
